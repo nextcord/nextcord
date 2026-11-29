@@ -474,9 +474,13 @@ class Decoder(_OpusStruct):
             channel_count = self.CHANNELS
         else:
             frames = self.packet_get_nb_frames(data)
-            channel_count = self.packet_get_nb_channels(data)
             samples_per_frame = self.packet_get_samples_per_frame(data)
             frame_size = frames * samples_per_frame
+
+        # The decoder always outputs audio with its own channel count (stereo,
+        # set at creation), regardless of how many channels the packet encodes.
+        # Sizing the buffer from the packet would overflow it on mono packets.
+        channel_count = self.CHANNELS
 
         pcm = (ctypes.c_int16 * (frame_size * channel_count))()
         pcm_ptr = ctypes.cast(pcm, c_int16_ptr)
