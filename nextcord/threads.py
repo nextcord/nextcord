@@ -306,6 +306,21 @@ class Thread(Messageable, Hashable, PinsMixin):
         return f"https://discord.com/channels/{self.guild.id}/{self.id}"
 
     @property
+    def starter_message(self) -> Optional[Message]:
+        """Optional[:class:`Message`]: The message this thread was started from, if it is cached.
+
+        The starter message has the same ID as the thread. For threads created from a message
+        it lives in the parent channel, for forum posts it is the first message of the thread.
+
+        This is ``None`` if the message is not in the internal message cache, or if the
+        thread was not started from a message. Use :meth:`fetch_starter_message` to
+        retrieve it from Discord.
+
+        .. versionadded:: 3.3
+        """
+        return self._state._get_message(self.id)
+
+    @property
     def applied_tags(self) -> Optional[List[ForumTag]]:
         """Optional[List[:class:`ForumTag`]]: A list of tags applied to this thread.
 
@@ -776,6 +791,60 @@ class Thread(Messageable, Hashable, PinsMixin):
         from .message import PartialMessage
 
         return PartialMessage(channel=self, id=message_id)
+
+    def get_partial_starter_message(self) -> PartialMessage:
+        """Creates a :class:`PartialMessage` for the message this thread was started from.
+
+        The message is looked up in the right channel: the parent channel for threads created
+        from a message, and the thread itself for forum posts.
+
+        .. versionadded:: 3.3
+
+        Raises
+        ------
+        ClientException
+            The parent channel was not found in cache.
+
+        Returns
+        -------
+        :class:`PartialMessage`
+            The partial starter message.
+        """
+
+        parent = self.parent
+        if parent is None:
+            raise ClientException("Parent channel not found")
+
+        if isinstance(parent, channel.ForumChannel):
+            return self.get_partial_message(self.id)
+
+        return parent.get_partial_message(self.id)
+
+    async def fetch_starter_message(self) -> Message:
+        """|coro|
+
+        Retrieves the message this thread was started from.
+
+        .. versionadded:: 3.3
+
+        Raises
+        ------
+        ClientException
+            The parent channel was not found in cache.
+        NotFound
+            The thread was not started from a message, or the message was deleted.
+        Forbidden
+            You do not have the permissions required to get the message.
+        HTTPException
+            Retrieving the message failed.
+
+        Returns
+        -------
+        :class:`Message`
+            The starter message.
+        """
+
+        return await self.get_partial_starter_message().fetch()
 
     def _add_member(self, member: ThreadMember) -> None:
         self._members[member.id] = member
