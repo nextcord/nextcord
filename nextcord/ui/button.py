@@ -80,6 +80,9 @@ class Button(Item[V_co]):
         if custom_id is not None and url is not None:
             raise TypeError("Cannot mix both url and custom_id with Button")
 
+        if custom_id is not None and not isinstance(custom_id, str):
+            raise TypeError(f"Expected custom_id to be str, not {custom_id.__class__.__name__}")
+
         self._provided_custom_id = custom_id is not None
         if url is None and custom_id is None:
             custom_id = os.urandom(16).hex()

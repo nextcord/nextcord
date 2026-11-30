@@ -121,6 +121,9 @@ class SelectBase(Item[V_co]):
     ) -> None:
         super().__init__()
         self._selected_values: List[str] = []
+        if custom_id is not None and custom_id is not MISSING and not isinstance(custom_id, str):
+            raise TypeError(f"Expected custom_id to be str, not {custom_id.__class__.__name__}")
+
         self._provided_custom_id = custom_id is not None
         custom_id = os.urandom(16).hex() if custom_id is None else custom_id
         self._underlying = SelectMenu(
