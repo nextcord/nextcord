@@ -130,17 +130,28 @@ class Loop(Generic[LF]):
         await self._call_loop_function("before_loop")
         self._last_iteration_failed = False
         if self._time is not MISSING:
-            # the time index should be prepared every time the internal loop is started
-            self._prepare_time_index()
             self._next_iteration = self._get_next_sleep_time()
         else:
             self._next_iteration = utcnow()
+            await asyncio.sleep(0)
         try:
-            await self._try_sleep_until(self._next_iteration)
+            if self._stop_next_iteration:
+                return
             while True:
+                if self._time is not MISSING and not self._last_iteration_failed:
+                    await self._try_sleep_until(self._next_iteration)
+                    if self._stop_next_iteration:
+                        return
+
                 if not self._last_iteration_failed:
                     self._last_iteration = self._next_iteration
                     self._next_iteration = self._get_next_sleep_time()
+
+                    while (
+                        self._time is not MISSING and self._next_iteration <= self._last_iteration
+                    ):
+                        await self._try_sleep_until(self._next_iteration)
+                        self._next_iteration = self._get_next_sleep_time()
                 try:
                     await self.coro(*args, **kwargs)
                     self._last_iteration_failed = False
@@ -150,16 +161,17 @@ class Loop(Generic[LF]):
                         raise
                     await asyncio.sleep(backoff.delay())
                 else:
-                    await self._try_sleep_until(self._next_iteration)
-
                     if self._stop_next_iteration:
                         return
 
-                    now = utcnow()
-                    if now > self._next_iteration:
-                        self._next_iteration = now
-                        if self._time is not MISSING:
-                            self._prepare_time_index(now)
+                    if self._time is MISSING:
+                        await self._try_sleep_until(self._next_iteration)
+
+                        if self._stop_next_iteration:
+                            return
+
+                        now = utcnow()
+                        self._next_iteration = max(self._next_iteration, now)
 
                     self._current_loop += 1
                     if self._current_loop == self.count:
@@ -174,7 +186,8 @@ class Loop(Generic[LF]):
             raise exc
         finally:
             await self._call_loop_function("after_loop")
-            self._handle.cancel()
+            if self._handle is not MISSING:
+                self._handle.cancel()
             self._is_being_cancelled = False
             self._current_loop = 0
             self._stop_next_iteration = False
@@ -533,45 +546,24 @@ class Loop(Generic[LF]):
         self._error = coro  # type: ignore  # `self` messes with the type checker
         return coro
 
-    def _get_next_sleep_time(self) -> datetime.datetime:
+    def _get_next_sleep_time(self, now: datetime.datetime = MISSING) -> datetime.datetime:
         if self._sleep is not MISSING:
             return self._last_iteration + datetime.timedelta(seconds=self._sleep)
 
-        if self._time_index >= len(self._time):
-            self._time_index = 0
-            if self._current_loop == 0:
-                # if we're at the last index on the first iteration, we need to sleep until tomorrow
-                return datetime.datetime.combine(
-                    utcnow() + datetime.timedelta(days=1), self._time[0]
-                )
+        if now is MISSING:
+            now = utcnow()
 
-        next_time = self._time[self._time_index]
+        candidates: List[datetime.datetime] = []
+        for t in self._time:
+            tz = t.tzinfo or datetime.timezone.utc
+            local_now = now.astimezone(tz)
+            dt = datetime.datetime.combine(local_now.date(), t, tzinfo=tz)
+            if dt <= now:
+                tomorrow = local_now.date() + datetime.timedelta(days=1)
+                dt = datetime.datetime.combine(tomorrow, t, tzinfo=tz)
+            candidates.append(dt)
 
-        if self._current_loop == 0:
-            self._time_index += 1
-            if next_time > utcnow().timetz():
-                return datetime.datetime.combine(utcnow(), next_time)
-            return datetime.datetime.combine(utcnow() + datetime.timedelta(days=1), next_time)
-
-        next_date = self._last_iteration
-        if next_time < next_date.timetz():
-            next_date += datetime.timedelta(days=1)
-
-        self._time_index += 1
-        return datetime.datetime.combine(next_date, next_time)
-
-    def _prepare_time_index(self, now: datetime.datetime = MISSING) -> None:
-        # now kwarg should be a datetime.datetime representing the time "now"
-        # to calculate the next time index from
-
-        # pre-condition - self._time is set
-        time_now = (now if now is not MISSING else utcnow().replace(microsecond=0)).timetz()
-        for idx, time in enumerate(self._time):
-            if time >= time_now:
-                self._time_index = idx
-                break
-        else:
-            self._time_index = 0
+        return min(candidates)
 
     def _get_time_parameter(
         self,
@@ -663,13 +655,10 @@ class Loop(Generic[LF]):
             self._time = self._get_time_parameter(time)
             self._sleep = self._seconds = self._minutes = self._hours = MISSING
 
-        if self.is_running():
-            if self._time is not MISSING:
-                # prepare the next time index starting from after the last iteration
-                self._prepare_time_index(now=self._last_iteration)
-
+        if self.is_running() and (self._time is not MISSING or self._last_iteration is not MISSING):
             self._next_iteration = self._get_next_sleep_time()
-            if not self._handle.done():
+
+            if self._handle is not MISSING and not self._handle.done():
                 # the loop is sleeping, recalculate based on new interval
                 self._handle.recalculate(self._next_iteration)
 
