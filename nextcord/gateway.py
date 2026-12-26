@@ -976,6 +976,8 @@ class DiscordVoiceWebSocket:
                 await e2ee_state.prepare_transition(data["transition_id"], data["protocol_version"])
             elif op == self.DAVE_EXECUTE_TRANSITION:
                 e2ee_state.execute_transition(data["transition_id"])
+            elif op == self.DAVE_PREPARE_EPOCH:
+                await e2ee_state.prepare_epoch(data["epoch"], data["protocol_version"])
             elif op == self.CLIENTS_CONNECT:
                 for user_id in map(int, data["user_ids"]):
                     e2ee_state.add_recognised_user(user_id)
