@@ -1930,22 +1930,24 @@ class SelectOption:
         label: str,
         value: str = MISSING,  # This is to prevent breaking changes.
         *,
-        description: str = MISSING,
-        emoji: PartialEmoji | Emoji | str = MISSING,
-        default: bool = MISSING,
+        description: str | None = MISSING,
+        emoji: PartialEmoji | Emoji | str | None = MISSING,
+        default: bool | None = MISSING,
     ) -> None:
         self.label = label
         self.value = value if value is not MISSING else label
-        self.description = description
+        self.description = description if description is not None else MISSING
 
-        if isinstance(emoji, str):
+        if emoji is None:
+            self.emoji = MISSING
+        elif isinstance(emoji, str):
             self.emoji = PartialEmoji.from_str(emoji)
         elif isinstance(emoji, _EmojiTag):
             self.emoji = emoji._to_partial()
         else:
             self.emoji = emoji
 
-        self.default = default
+        self.default = default if default is not None else MISSING
 
     def to_dict(self) -> comp_payloads.SelectOption:
         ret: comp_payloads.SelectOption = {"label": self.label, "value": self.value}
